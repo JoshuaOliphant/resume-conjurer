@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Annotated, Any, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -23,6 +23,9 @@ from picks import apply_picks  # noqa: E402
 from stitch import parse_variants_md  # noqa: E402
 
 UNIT_ID = "resume.example.engineer.bullet_1"
+# mcp 2.x takes transport settings at run()/streamable_http_app(), not the constructor.
+# Both the CLI and the in-process transport test use this one definition.
+HTTP_TRANSPORT: dict[str, Any] = {"json_response": True, "stateless_http": True}
 RESOURCE_URI = "ui://conjurer/curate-v1.html"
 UI_PATH = Path(__file__).parent / "static" / "chatgpt" / "curate.html"
 EVIDENCE = "Built a Python service that validates incoming order events and reports invalid records."
@@ -118,26 +121,25 @@ class FixtureStore:
             return {"status": "saved", **self._snapshot(updated)}
 
 
-def create_server(store: FixtureStore) -> FastMCP:
-    """Create a loopback-only, synthetic MCP server. No workspace path enters a tool schema."""
-    server = FastMCP("Conjurer synthetic curation", host="127.0.0.1", port=8401,
-                     stateless_http=True, json_response=True)
+def create_server(store: FixtureStore) -> MCPServer:
+    """Create a synthetic MCP server. No workspace path enters a tool schema; main() binds loopback."""
+    server = MCPServer("Conjurer synthetic curation")
 
     @server.resource(RESOURCE_URI, mime_type="text/html;profile=mcp-app",
                      meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": [], "frameDomains": []}}})
     def panel() -> str:
         return UI_PATH.read_text(encoding="utf-8")
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False,
-                                            idempotentHint=True, openWorldHint=False),
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                                            idempotent_hint=True, open_world_hint=False),
                  meta={"ui": {"resourceUri": RESOURCE_URI},
                        "openai/ui": {"entrypoints": [{"type": "thread"}]}})
     def open_curation_demo() -> dict[str, Any]:
         """Open one synthetic résumé bullet with four choices. Never choose for the user."""
         return store.read()
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
-                                            idempotentHint=True, openWorldHint=False),
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                                            idempotent_hint=True, open_world_hint=False),
                  meta={"ui": {"resourceUri": RESOURCE_URI, "visibility": ["app"]}})
     def set_variant_pick(
         unit_id: Literal["resume.example.engineer.bullet_1"],
@@ -157,7 +159,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     store = FixtureStore(args.scratch_dir)
     store.initialize()
-    create_server(store).run(transport="streamable-http")
+    create_server(store).run(transport="streamable-http", host="127.0.0.1", port=8401, **HTTP_TRANSPORT)
 
 
 if __name__ == "__main__":
