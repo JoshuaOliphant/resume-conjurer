@@ -4,7 +4,8 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import InputRequiredResult
 
 from app import chatgpt_demo as demo
 
@@ -94,19 +95,21 @@ def test_mcp_tools_resources_and_bounded_schema(store):
         assert set(tools) == {"open_curation_demo", "set_variant_pick"}
         opening = tools["open_curation_demo"]
         assert opening.annotations is not None and opening.meta is not None
-        assert opening.outputSchema is not None
-        assert opening.annotations.readOnlyHint is True
+        assert opening.output_schema is not None
+        assert opening.annotations.read_only_hint is True
         assert opening.meta["openai/ui"]["entrypoints"] == [{"type": "thread"}]
         assert opening.meta["ui"]["resourceUri"] == demo.RESOURCE_URI
         mutation = tools["set_variant_pick"]
         assert mutation.meta is not None and mutation.annotations is not None
         assert mutation.meta["ui"]["visibility"] == ["app"]
-        assert mutation.annotations.readOnlyHint is False
-        assert set(mutation.inputSchema["properties"]) == {"unit_id", "variant_id", "expected_revision"}
+        assert mutation.annotations.read_only_hint is False
+        assert set(mutation.input_schema["properties"]) == {"unit_id", "variant_id", "expected_revision"}
         resources = await server.list_resources()
         assert len(resources) == 1
-        assert resources[0].mimeType == "text/html;profile=mcp-app"
-        contents = list(await server.read_resource(demo.RESOURCE_URI))
+        assert resources[0].mime_type == "text/html;profile=mcp-app"
+        read = await server.read_resource(demo.RESOURCE_URI)
+        assert not isinstance(read, InputRequiredResult)
+        contents = list(read)
         assert contents[0].meta is not None
         assert isinstance(contents[0].content, str)
         assert contents[0].meta["ui"]["csp"]["connectDomains"] == []
@@ -114,8 +117,8 @@ def test_mcp_tools_resources_and_bounded_schema(store):
         before = store.path.read_bytes()
         async def call(name, arguments):
             result = await server.call_tool(name, arguments)
-            assert isinstance(result, tuple)
-            return result[1]
+            assert not isinstance(result, InputRequiredResult) and result.structured_content is not None
+            return result.structured_content
         current = await call("open_curation_demo", {})
         assert store.path.read_bytes() == before
         saved = await call("set_variant_pick", {
@@ -147,7 +150,8 @@ def test_cli_requires_explicit_scratch_and_runs_loopback(tmp_path, monkeypatch):
         return Server()
     monkeypatch.setattr(demo, "create_server", create)
     demo.main(["--scratch-dir", str(tmp_path)])
-    assert calls == [{"transport": "streamable-http"}]
+    assert calls == [{"transport": "streamable-http", "host": "127.0.0.1", "port": 8401,
+                      "json_response": True, "stateless_http": True}]
 
 
 def test_reject_missing_pick_line_or_modified_fixture(store):
@@ -162,7 +166,7 @@ def test_streamable_http_protocol(store):
     from starlette.testclient import TestClient
 
     server = demo.create_server(store)
-    with TestClient(server.streamable_http_app(), base_url="http://127.0.0.1:8401") as client:
+    with TestClient(server.streamable_http_app(**demo.HTTP_TRANSPORT), base_url="http://127.0.0.1:8401") as client:
         headers = {"Accept": "application/json, text/event-stream"}
         def rpc(method, params=None):
             response = client.post("/mcp", headers=headers, json={
