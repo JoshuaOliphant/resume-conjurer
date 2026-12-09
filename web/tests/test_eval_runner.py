@@ -283,7 +283,7 @@ def test_baseline_row_is_complete_neutral_on_the_judge_and_freezes_its_set(tmp_p
     assert row["grade"]["fact_clean"] == 1.0 and row["grade"]["format_ok"] == 1.0
     assert row["usage"] == {"input_tokens": 100, "output_tokens": 50,
                             "cache_read_input_tokens": 80, "cache_creation_input_tokens": 20}
-    assert row["latency_s"] == 1.5 and row["model"] == MODEL
+    assert row["latency_s"] == 1.5 and row["model"] == MODEL and row["effort"] is None
     assert row["meta"]["served_models"] == [MODEL]
     assert "judge_model" not in row
     ref = json.loads((arm.dir / "ref" / runner.trace_name(_case().id, 0)).read_text())
@@ -432,3 +432,10 @@ def test_cli_parses_arm_options_and_selects_cases():
     assert [c.id for c in runner.select_cases(cases, f"{APP}/a, {APP}/c")] == [f"{APP}/a", f"{APP}/c"]
     with pytest.raises(SystemExit, match="unknown"):
         runner.select_cases(cases, "nope")
+
+
+def test_cli_effort_defaults_to_model_default_and_rejects_unknown_levels():
+    assert runner.parse_args(["--variant", "v1", "--model", MODEL]).effort is None
+    assert runner.parse_args(["--variant", "v1", "--model", MODEL, "--effort", "low"]).effort == "low"
+    with pytest.raises(SystemExit):
+        runner.parse_args(["--variant", "v1", "--model", MODEL, "--effort", "minimal"])

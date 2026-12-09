@@ -6,6 +6,7 @@
     uv run python -m evals.run_variant_eval --approve-harness        # yours to run, after review
     uv run python -m evals.run_variant_eval --variant baseline --model claude-sonnet-4-6 --reps 3
     uv run python -m evals.run_variant_eval --variant v1 --model claude-sonnet-5-5 --reps 3
+    uv run python -m evals.run_variant_eval --variant v2 --model claude-sonnet-5-5 --effort low --reps 3
 
 Cases are frozen outline units (``cases.jsonl`` + ``synthetic_cases.jsonl`` in the flow dir).
 ``config.json`` in the flow dir names the source grimoire, master resume, and applications dir;
@@ -52,6 +53,7 @@ FLOW = REPO_ROOT / ".claude" / "hillclimb" / "variant-generation"
 CASE_FILES = ("cases.jsonl", "synthetic_cases.jsonl")
 N_VARIANTS = 4
 JUDGE_MODEL = "claude-opus-5-5"
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 HARNESS_FILES = (
     WEB_ROOT / "evals" / "run_variant_eval.py",
     WEB_ROOT / "evals" / "grading.py",
@@ -287,6 +289,7 @@ class Arm:
     jd_by_app: dict[str, str]
     grimoire: str
     lines_by_app: dict[str, dict[str, str]]
+    effort: str | None = None
 
     @property
     def dir(self) -> Path:
@@ -409,6 +412,7 @@ async def score_generation(
         "stop_reason": stop_reason,
         "grade": {**grading.grade_case(grades, N_VARIANTS), "judge_win": judged["judge_win"]},
         "model": arm.model,
+        "effort": arm.effort,
         "usage": spent["usage"],
         "latency_s": port.last_call.duration_ms / 1000,
         "turns": port.last_call.num_turns,
@@ -486,12 +490,13 @@ async def run_arm(
 
 
 def make_arm(variant: str, model: str, flow: Path, sources: Sources, cases: list[Case],
-             timeout_s: float, ask: Ask, judge: Judge) -> Arm:
+             timeout_s: float, ask: Ask, judge: Judge, effort: str | None = None) -> Arm:
     master = sources.master_resume.read_text()
     apps = sorted({case.app for case in cases})
     return Arm(
         variant=variant,
         model=model,
+        effort=effort,
         flow=flow,
         timeout_s=timeout_s,
         ask=ask,
@@ -549,6 +554,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--variant", help="report variant dir: baseline, v1, v2, ...")
     parser.add_argument("--model", help="model under test for this arm")
+    parser.add_argument("--effort", choices=EFFORT_LEVELS,
+                        help="effort for the arm (default: the model's own default)")
     parser.add_argument("--reps", type=int, default=1)
     parser.add_argument("--cases", help="comma-separated case ids (default: all)")
     parser.add_argument("--timeout-s", type=float, default=600.0)
@@ -587,13 +594,13 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - live entr
     sources = load_sources(FLOW)
     cases = select_cases(load_cases(FLOW), args.cases)
     arm = make_arm(args.variant, args.model, FLOW, sources, cases, args.timeout_s,
-                   jev_asker(api_key), sdk_judge(args.judge_model))
+                   jev_asker(api_key), sdk_judge(args.judge_model), effort=args.effort)
     asyncio.run(run_arm(arm, sources, cases, args.reps, args.concurrency,
-                        lambda ws: SdkGenerationPort(ws, model=args.model)))
+                        lambda ws: SdkGenerationPort(ws, model=args.model, effort=args.effort)))
     rows = [json.loads(line) for line in (arm.dir / "results.jsonl").read_text().splitlines()]
     errors = arm.dir / "errors.jsonl"
     n_errors = len(errors.read_text().splitlines()) if errors.exists() else 0
-    print(f"{args.variant} ({args.model}): {len(rows)} rows, {n_errors} failed attempts -> {arm.dir}")
+    print(f"{args.variant} ({args.model}, effort {args.effort or 'default'}): {len(rows)} rows, {n_errors} failed attempts -> {arm.dir}")
 
 
 if __name__ == "__main__":
