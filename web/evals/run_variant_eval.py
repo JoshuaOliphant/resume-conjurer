@@ -265,6 +265,16 @@ def usage_of(port: Any) -> dict[str, int]:
     }
 
 
+def all_model_usage(model_usage: dict[str, dict[str, int]]) -> dict[str, int]:
+    """One call's tokens summed over every model, the variant subagent's turns included."""
+    return {
+        "input_tokens": sum(u.get("inputTokens", 0) for u in model_usage.values()),
+        "output_tokens": sum(u.get("outputTokens", 0) for u in model_usage.values()),
+        "cache_read_input_tokens": sum(u.get("cacheReadInputTokens", 0) for u in model_usage.values()),
+        "cache_creation_input_tokens": sum(u.get("cacheCreationInputTokens", 0) for u in model_usage.values()),
+    }
+
+
 def result_message(transcript: list[Any]) -> Any:
     results = [m for m in transcript if type(m).__name__ == "ResultMessage"]
     return results[-1] if results else None
@@ -361,13 +371,17 @@ async def run_case(
     result = result_message(port.last_transcript)
     model_usage = getattr(result, "model_usage", None) or {}
     parent_usage = getattr(result, "usage", None) or {}
+    call_model_usage = grading.usage_delta(model_usage, prior.model_usage)
     spent = {
         "sdk_cost_usd": port.last_call.cost_usd - prior.cost_usd,
         "sdk_cost_cumulative_usd": port.last_call.cost_usd,
-        "model_usage": grading.usage_delta(model_usage, prior.model_usage),
+        "model_usage": call_model_usage,
         "model_usage_cumulative": model_usage,
         "parent_iterations": parent_usage.get("iterations") or [],
-        "usage": usage_of(port),
+        # The parent session's usage leaves out the variant subagent, which writes the variants
+        # and reads the context; costing from it undercounted every arm. Cost the whole call.
+        "usage": all_model_usage(call_model_usage),
+        "parent_usage": usage_of(port),
     }
     try:
         return await score_generation(arm, port, case, rep, prompt, variants, spent)
@@ -422,6 +436,7 @@ async def score_generation(
             "sdk_cost_cumulative_usd": spent["sdk_cost_cumulative_usd"],
             "model_usage": spent["model_usage"],
             "model_usage_cumulative": spent["model_usage_cumulative"],
+            "parent_usage": spent["parent_usage"],
             "parent_iterations": spent["parent_iterations"],
             "served_models": sorted(served),
             "jev_retries": jev_retries,

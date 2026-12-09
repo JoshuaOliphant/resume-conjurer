@@ -281,8 +281,11 @@ def test_baseline_row_is_complete_neutral_on_the_judge_and_freezes_its_set(tmp_p
     assert row["status"] == "ok" and row["stop_reason"] == "end_turn"
     assert row["grade"]["judge_win"] == 0.5
     assert row["grade"]["fact_clean"] == 1.0 and row["grade"]["format_ok"] == 1.0
-    assert row["usage"] == {"input_tokens": 100, "output_tokens": 50,
-                            "cache_read_input_tokens": 80, "cache_creation_input_tokens": 20}
+    # Usage covers every model in the call (subagent included); the parent's own stays in meta.
+    assert row["usage"] == {"input_tokens": 5, "output_tokens": 1000,
+                            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    assert row["meta"]["parent_usage"] == {"input_tokens": 100, "output_tokens": 50,
+                                           "cache_read_input_tokens": 80, "cache_creation_input_tokens": 20}
     assert row["latency_s"] == 1.5 and row["model"] == MODEL and row["effort"] is None
     assert row["meta"]["served_models"] == [MODEL]
     assert "judge_model" not in row
@@ -353,7 +356,7 @@ def test_generation_with_no_parsable_variants_is_a_failure_not_a_zero_row(tmp_pa
         asyncio.run(runner.run_case(arm, FakePort(None, texts=()), _case(), 0))
 
     assert failure.value.failure_class == "unparseable_output"
-    assert failure.value.extra["usage"]["output_tokens"] == 50
+    assert failure.value.extra["usage"]["output_tokens"] == 1000
     assert failure.value.extra["sdk_cost_usd"] == pytest.approx(0.02)
     assert (arm.flow / failure.value.extra["trace"]).exists()
 
@@ -439,3 +442,12 @@ def test_cli_effort_defaults_to_model_default_and_rejects_unknown_levels():
     assert runner.parse_args(["--variant", "v1", "--model", MODEL, "--effort", "low"]).effort == "low"
     with pytest.raises(SystemExit):
         runner.parse_args(["--variant", "v1", "--model", MODEL, "--effort", "minimal"])
+
+
+def test_call_usage_sums_every_model_so_the_subagent_is_costed():
+    usage = runner.all_model_usage({
+        "claude-sonnet-5-5": {"inputTokens": 3, "outputTokens": 40, "cacheReadInputTokens": 7, "cacheCreationInputTokens": 0},
+        "claude-haiku-5-5": {"inputTokens": 2, "outputTokens": 60, "cacheReadInputTokens": 1, "cacheCreationInputTokens": 9},
+    })
+    assert usage == {"input_tokens": 5, "output_tokens": 100,
+                     "cache_read_input_tokens": 8, "cache_creation_input_tokens": 9}
