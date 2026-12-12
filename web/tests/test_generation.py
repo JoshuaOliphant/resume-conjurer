@@ -78,6 +78,16 @@ def test_sdk_adapter_constructs_and_conforms(tmp_path):
     assert isinstance(port, GenerationPort)
 
 
+def test_sdk_adapter_isolates_mcp_and_passes_effort(tmp_path):
+    # #35: user-level MCP servers must never reach the generation agent.
+    default = SdkGenerationPort(tmp_path)._base_options()
+    assert default["strict_mcp_config"] is True
+    assert default["effort"] is None  # the model's own default effort
+
+    tuned = SdkGenerationPort(tmp_path, model="claude-haiku-5-5", effort="low")._base_options()
+    assert (tuned["model"], tuned["effort"]) == ("claude-haiku-5-5", "low")
+
+
 def test_fake_outline_reflects_the_fixture():
     outline = asyncio.run(FakeGenerationPort().outline("globex-staff-platform"))
     assert outline.strategic_frame == "scale"

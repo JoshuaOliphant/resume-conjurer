@@ -173,17 +173,20 @@ class SdkGenerationPort:
         workspace: Path,
         plugin_dir: Path = DEFAULT_PLUGIN_DIR,
         model: str = DEFAULT_MODEL,
+        effort: str | None = None,
     ) -> None:
         self.workspace = Path(workspace)
         self.plugin_dir = Path(plugin_dir)
         self.model = model
+        # None keeps the model's own default effort (high on Sonnet 5.5).
+        self.effort = effort
         self._variant_client: Any = None
         # Metrics of the most recent call, for observability and the live cache assertion.
         self.last_call: CallMetrics | None = None
         # Every SDK message of the most recent variant call, subagent turns included.
         self.last_transcript: list[Any] = []
 
-    def _base_options(self) -> dict[str, Any]:  # pragma: no cover - SDK wiring, live-tested
+    def _base_options(self) -> dict[str, Any]:
         # No permission_mode here; each client sets its own. The outline client can safely
         # bypass (its `tools` allowlist removes mutating tools entirely); the variant client
         # must NOT bypass, so its can_use_tool guard is consulted.
@@ -192,6 +195,11 @@ class SdkGenerationPort:
             plugins=[{"type": "local", "path": str(self.plugin_dir)}],
             setting_sources=[],
             model=self.model,
+            effort=self.effort,
+            # Without this the CLI loads every user-level MCP server's tool schemas into the
+            # context (~189k cache-write tokens on one judge call) and widens the injection
+            # surface around a pasted JD (#35). The conjurer plugin ships no MCP servers.
+            strict_mcp_config=True,
             # The CLI runs Agent-tool subagents in the background by default; the variant turn
             # would end before the variant-generator returns, leaving no block to relay.
             env={"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"},
