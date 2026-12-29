@@ -10,7 +10,7 @@ dependencies = [
     "jinja2>=3.1.0",
     "python-multipart>=0.0.31",
     "claude-agent-sdk==0.2.200",
-    "pypdf>=6.21.4,<7",
+    "pypdf>=7.4.2,<8",
     "python-docx>=1.2.0,<2",
     "reportlab>=5.1.2,<6",
     "markdown-it-py>=4.3.0,<5",
